@@ -14,6 +14,7 @@ import { createGlobeSky } from './globeSky'
 import type { PinSite } from './globePins'
 import { createKeyboardFlight } from './keyboardFlight'
 import { placePin } from './pinProjection'
+import { robustScanBase } from './scanBase'
 import { dayOfYearFromDate } from './solarPosition'
 import type { PinPlacement } from './pinProjection'
 import {
@@ -78,18 +79,6 @@ export interface GlobeSceneHandle {
   dispose: () => void
 }
 
-/**
- * The middle of the bounding box's lowest face, in the tile's local frame (+Z up). This is the
- * point that is set on the terrain: the base of the scan, not its centre.
- */
-function boxBottomCentre(box: readonly number[] | undefined): Vector3 | null {
-  if (!box || box.length < 12) return null
-  const [cx = 0, cy = 0, cz = 0] = box
-  // Each half-axis can reach downwards, so the lowest point drops by all three z components.
-  const depth = Math.abs(box[5] ?? 0) + Math.abs(box[8] ?? 0) + Math.abs(box[11] ?? 0)
-  return new Vector3(cx, cy, cz - depth)
-}
-
 /** `_getPointBelowCamera` is internal to EnvironmentControls (3d-tiles-renderer 0.5.3). */
 interface ControlsInternals {
   _getPointBelowCamera: (point?: Vector3, up?: Vector3) => unknown
@@ -139,7 +128,8 @@ type View = { kind: 'home' } | { kind: 'scan'; tileset: SplatTileset; scan: Scan
  *
  * Each scan is pinned to the terrain when it loads: its heights rarely match the terrain's (GNSS
  * heights are above the ellipsoid, Terrarium heights above sea level), so it is moved along the
- * local vertical until the base of its bounding box sits on the ground, plus `verticalOffset`.
+ * local vertical until its base sits on the ground, plus `verticalOffset`. The base comes from the
+ * leaf tiles, not the root box, so stray splats far from the scan don't throw it off.
  *
  * WebGLRenderer, not WebGPU: the terrain plugin raises the ground by patching GLSL in
  * `onBeforeCompile`, which WebGPURenderer never calls, so the terrain would render flat.
@@ -268,7 +258,7 @@ export function createGlobeScene({ container, onStatus }: GlobeSceneOptions): Gl
   async function pinToTerrain(tiles: TilesRenderer, tileset: SplatTileset): Promise<Matrix4> {
     const root = tiles.root
     const rootTransform = root?.transform ? new Matrix4().fromArray(root.transform) : new Matrix4()
-    const base = boxBottomCentre(root?.boundingVolume.box)?.applyMatrix4(rootTransform)
+    const base = robustScanBase(root)?.applyMatrix4(rootTransform)
     if (!base) return rootTransform
     const { lat, lon, height } = ellipsoid.getPositionToCartographic(base, {})
 
