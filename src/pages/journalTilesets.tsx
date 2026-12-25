@@ -3,7 +3,7 @@ import { SplatTileset } from '@/components/viewer/SplatTileset'
 /** Scans on the journal's globe, each shown as a pin at its site. */
 export const JOURNAL_TILESETS: readonly [SplatTileset, ...SplatTileset[]] = [
   new SplatTileset({
-    url: 'https://gaussian-splat-journal.s3.us-east-1.amazonaws.com/models/carmo_convent_tomb/tiles/tileset.json',
+    url: 'https://dn4bi7ykas5d2.cloudfront.net/models/carmo_convent_tomb/tiles/tileset.json',
     title: 'King Ferdinand The First',
     description: (
       <>
@@ -60,7 +60,7 @@ export const JOURNAL_TILESETS: readonly [SplatTileset, ...SplatTileset[]] = [
     globe: false
   }),
   new SplatTileset({
-    url: 'https://gaussian-splat-journal.s3.us-east-1.amazonaws.com/models/agios_pavlos/tiles/tileset.json',
+    url: 'https://dn4bi7ykas5d2.cloudfront.net/models/agios_pavlos/tiles/tileset.json',
     title: 'Agios Pavlos',
     description: 'The Folds At Agios Pavlos',
     date: 'August, 2026',
