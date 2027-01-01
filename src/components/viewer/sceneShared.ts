@@ -1,17 +1,29 @@
-import { TilesRenderer } from '3d-tiles-renderer'
+import { DownloadPriorityQueue, PriorityQueue, TilesRenderer } from '3d-tiles-renderer'
 import { TilesFadePlugin } from '3d-tiles-renderer/plugins'
 import { GaussianSplatPlugin } from '3d-tiles-rendererjs-3dgs-plugin'
 import { GaussianSplatRenderer } from 'gaussian-splat-lite'
 import { PerspectiveCamera, Scene, Vector2, Vector3 } from 'three'
 import type { WebGLRenderer } from 'three'
-import type { WebGPURenderer } from 'three/webgpu'
 import type { Vec3 } from './SplatTileset'
 
 const MAX_PIXEL_RATIO = 2
+/**
+ * Memory for loaded tiles, shared by the globe and the scans. A scan's opening view needs more than
+ * the library's 0.4 GiB, and tiles that don't fit are never loaded. Touch devices keep that default,
+ * as they have less memory to spare.
+ */
+const TILE_CACHE_BYTES = { min: 0.8 * 2 ** 30, max: 2 ** 30 }
 /** Longest frame step for keyboard movement, so a stalled tab doesn't jump the camera on return. */
 const MAX_FRAME_SECONDS = 0.1
 export const KEYBOARD_HINT =
   'W A S D to move, E and Q for up and down, arrow keys to look, Shift for faster.'
+export const WALK_HINT =
+  'W A S D to walk, Space to jump, Shift to run, arrow keys to look. Click to look with the mouse, Escape to stop.'
+/**
+ * The debug look-at is a point this far ahead where the camera has no target of its own, in metres.
+ * Far enough that rounding it to centimetres doesn't turn the view.
+ */
+export const DEBUG_LOOK_DISTANCE = 10
 
 /** Events after which the tiles may look different and the frame should be redrawn. */
 const TILE_RENDER_EVENTS = [
@@ -70,6 +82,11 @@ export function toVec3({ x, y, z }: Vector3): Vec3 {
   return [x, y, z]
 }
 
+/** `--accent`, for what is drawn in the scene. */
+export function accentColor(container: HTMLElement) {
+  return getComputedStyle(container).getPropertyValue('--accent').trim() || 'orangered'
+}
+
 export function prefersReducedMotion() {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
@@ -101,11 +118,46 @@ export function tilesDebugInfo(
   }
 }
 
+type TileOrder = PriorityQueue['priorityCallback']
+
+/** `internal.depth` is set on every queued tile. */
+interface QueuedTile {
+  internal: { depth: number }
+}
+
+/**
+ * Orders a load queue, which takes its last item first, so that every level loads before the next
+ * finer one. A tile is only replaced once all its children have loaded, and the library's own order
+ * leaves the ones out of view until last, so the coarsest tile would stay on screen while finer
+ * ones pile up behind it.
+ */
+export function coarseFirst(withinLevel: TileOrder): TileOrder {
+  return (a: QueuedTile, b: QueuedTile) => b.internal.depth - a.internal.depth || withinLevel(a, b)
+}
+
+/** Gives the tileset load queues of its own, as the default ones are shared with the globe. */
+function applyCoarseFirstQueues(tiles: TilesRenderer) {
+  const order = coarseFirst(tiles.parseQueue.priorityCallback)
+  const downloadQueue = new DownloadPriorityQueue()
+  downloadQueue.maxJobsPerOrigin = tiles.downloadQueue.maxJobsPerOrigin
+  downloadQueue.priorityCallback = order
+  const parseQueue = new PriorityQueue()
+  parseQueue.maxJobs = tiles.parseQueue.maxJobs
+  parseQueue.priorityCallback = order
+  tiles.downloadQueue = downloadQueue
+  tiles.parseQueue = parseQueue
+}
+
 /** A Gaussian-splat tileset, reporting its load progress through `onStatus`. */
 export function createSplatTiles(url: string, onStatus: (status: SplatSceneStatus) => void) {
   const tiles = new TilesRenderer(url)
   tiles.registerPlugin(new TilesFadePlugin())
   tiles.registerPlugin(new GaussianSplatPlugin())
+  if (!window.matchMedia('(pointer: coarse)').matches) {
+    tiles.lruCache.minBytesSize = TILE_CACHE_BYTES.min
+    tiles.lruCache.maxBytesSize = TILE_CACHE_BYTES.max
+  }
+  applyCoarseFirstQueues(tiles)
   trackLoadStatus(tiles, onStatus)
   return tiles
 }
@@ -149,7 +201,7 @@ export function trackLoadStatus(
 
 interface SceneCoreOptions {
   container: HTMLElement
-  renderer: WebGLRenderer | WebGPURenderer
+  renderer: WebGLRenderer
   /** Runs every frame before the tiles update. Returns true when the camera moved. */
   onFrame: (deltaSeconds: number) => boolean
   /** Runs just before each drawn frame, e.g. to fit markers and HTML overlays to the camera. */
@@ -161,7 +213,7 @@ interface SceneCoreOptions {
  * tile renderers to update, and an animation loop that only redraws when something changed.
  */
 export function createSceneCore({ container, renderer, onFrame, beforeRender }: SceneCoreOptions) {
-  // Transparent clear: the viewer's --paper background shows through and follows the theme.
+  // Transparent clear: the viewer's own background shows through.
   renderer.setClearAlpha(0)
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO))
 

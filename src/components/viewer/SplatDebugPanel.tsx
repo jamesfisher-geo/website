@@ -1,22 +1,65 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { SplatSceneDebugInfo } from './createSplatScene'
 import type { Vec3 } from './SplatTileset'
 import styles from './SplatDebugPanel.module.css'
 
 const REFRESH_MS = 250
+/** How long the button says what happened. */
+const NOTICE_MS = 2000
 
 export interface SplatDebugPanelProps {
   /** Returns the current values, or null if the scene hasn't started. */
   getInfo: () => SplatSceneDebugInfo | null
 }
 
-/** Same format as `camera` in journalTilesets.tsx, so values can be pasted straight in. */
+/** Fixed decimals, so the panel doesn't jitter as the view moves. */
 function formatVec3(vector: Vec3) {
   return `[${vector.map((value) => value.toFixed(2)).join(', ')}]`
 }
 
+/** The whole `camera` entry, to paste over a scan's own. No trailing zeros, as Prettier wants. */
+function formatCamera({ position, lookAt }: SplatSceneDebugInfo) {
+  const array = (vector: Vec3) => `[${vector.map((value) => Number(value.toFixed(2))).join(', ')}]`
+  return `camera: {\n  position: ${array(position)},\n  lookAt: ${array(lookAt)}\n},`
+}
+
+/** Camera and tile values, with the camera ready to copy by button or the P key. */
 export function SplatDebugPanel({ getInfo }: SplatDebugPanelProps) {
   const [info, setInfo] = useState(getInfo)
+  const [notice, setNotice] = useState<{ text: string } | null>(null)
+
+  const copyCamera = useCallback(async () => {
+    // Read afresh, as the values shown may be a moment old.
+    const current = getInfo()
+    if (!current) return
+    try {
+      await navigator.clipboard.writeText(formatCamera(current))
+      setNotice({ text: 'Copied' })
+    } catch (error) {
+      console.error('Could not copy the camera', error)
+      setNotice({ text: 'Copy failed' })
+    }
+  }, [getInfo])
+
+  useEffect(() => {
+    if (!notice) return
+    const timeout = setTimeout(() => setNotice(null), NOTICE_MS)
+    return () => clearTimeout(timeout)
+  }, [notice])
+
+  // A key as well, because the button can't be clicked while the mouse is captured.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== 'p' || event.repeat) return
+      if (event.ctrlKey || event.metaKey || event.altKey) return
+      if (event.target instanceof HTMLElement && event.target.matches('input, select, textarea')) {
+        return
+      }
+      void copyCamera()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [copyCamera])
 
   useEffect(() => {
     const interval = setInterval(() => setInfo(getInfo()), REFRESH_MS)
@@ -64,6 +107,9 @@ export function SplatDebugPanel({ getInfo }: SplatDebugPanelProps) {
           </div>
         ))}
       </dl>
+      <button type="button" className={styles.copy} onClick={() => void copyCamera()}>
+        <span role="status">{notice?.text ?? 'Copy camera (P)'}</span>
+      </button>
     </aside>
   )
 }

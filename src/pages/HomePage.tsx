@@ -1,28 +1,21 @@
-import { GraticuleCrosses } from '@/components/map/GraticuleCrosses'
-import { ContourTexture } from '@/components/sketch/ContourTexture'
-import { ButtonLink } from '@/components/ui/Button'
+import { useState } from 'react'
+import { NavBar } from '@/components/ui/NavBar'
+import type { SplatTileset } from '@/components/viewer/SplatTileset'
+import { SplatViewer } from '@/components/viewer/SplatViewer'
 import styles from './HomePage.module.css'
+import { JOURNAL_TILESETS } from './journalTilesets'
 
+/** The landing page: the 3-D journal's globe, filling the window under a floating header. */
 export function HomePage() {
+  const [selected, setSelected] = useState<SplatTileset | null>(null)
+
   return (
-    <main className={styles.hero}>
-      <ContourTexture />
-      <GraticuleCrosses />
-      <div className={styles.content}>
-        <p className="eyebrow">N 40.65° · W 73.96°</p>
-        <h1 className={styles.name}>James A. Fisher</h1>
-        <nav aria-label="Sections" className={styles.actions}>
-          <ButtonLink to="/journal" variant="text" className={styles.actionLink}>
-            3-D Journal
-          </ButtonLink>
-          {/* <ButtonLink to="/resume" variant="text" className={styles.actionLink}>
-            Resume
-          </ButtonLink> */}
-          <ButtonLink to="/contact" variant="text" className={styles.actionLink}>
-            Contact Me
-          </ButtonLink>
-        </nav>
-      </div>
-    </main>
+    <>
+      <NavBar overlay />
+      <main className={styles.page}>
+        <h1 className="visually-hidden">James A. Fisher: 3-D Journal</h1>
+        <SplatViewer tilesets={JOURNAL_TILESETS} selected={selected} onSelect={setSelected} />
+      </main>
+    </>
   )
 }

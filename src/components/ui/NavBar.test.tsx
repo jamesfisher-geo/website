@@ -3,22 +3,20 @@ import { renderWithRouter } from '@/test/helpers'
 import { NavBar } from './NavBar'
 
 describe('NavBar', () => {
-  it('links home and to every section', () => {
-    renderWithRouter(<NavBar />)
+  it('links to the journal and contact pages, marking the current one', () => {
+    renderWithRouter(<NavBar />, { route: '/contact' })
     expect(screen.getByRole('link', { name: 'James A. Fisher' })).toHaveAttribute('href', '/')
-    expect(screen.getByRole('link', { name: 'Home' })).toHaveAttribute('href', '/')
-    expect(screen.getByRole('link', { name: '3-D Journal' })).toHaveAttribute('href', '/journal')
-    expect(screen.getByRole('link', { name: 'Contact Me' })).toHaveAttribute('href', '/contact')
+    const journal = screen.getByRole('link', { name: '3-D Journal' })
+    expect(journal).toHaveAttribute('href', '/')
+    expect(journal).not.toHaveAttribute('aria-current')
+    const contact = screen.getByRole('link', { name: 'Contact' })
+    expect(contact).toHaveAttribute('href', '/contact')
+    expect(contact).toHaveAttribute('aria-current', 'page')
   })
 
-  it('marks only the current page and circles it', () => {
-    renderWithRouter(<NavBar />, { route: '/journal' })
-    const current = screen.getByRole('link', { name: '3-D Journal' })
-    expect(current).toHaveAttribute('aria-current', 'page')
-    for (const name of ['Home', 'Contact Me']) {
-      expect(screen.getByRole('link', { name })).not.toHaveAttribute('aria-current')
-    }
-    expect(screen.getAllByTestId('sketch-circle')).toHaveLength(1)
-    expect(current).toContainElement(screen.getByTestId('sketch-circle'))
+  it('leaves out the journal link when floating over the journal', () => {
+    renderWithRouter(<NavBar overlay />)
+    expect(screen.getByRole('link', { name: 'Contact' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: '3-D Journal' })).toBeNull()
   })
 })

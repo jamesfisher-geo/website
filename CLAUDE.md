@@ -23,9 +23,9 @@ Always run `npm run typecheck && npm run lint` before committing.
 - `src/api/` — API client and typed request/response definitions
 - `src/types/` — shared TypeScript types and interfaces
 - `src/utils/` — pure utility functions
-- `src/pages/` — route-level page components (HomePage, JournalPage, ...)
+- `src/pages/` — route-level page components (HomePage, ContactPage, ...). HomePage is the 3-D journal's globe
 - `src/styles/` — `tokens.css` (design tokens) and `base.css` (global base styles), imported once in `main.tsx`
-- `src/components/sketch/` — hand-drawn SVG marks (see DESIGN.md §7)
+- `src/components/viewer/` — the globe and scan viewer (see DESIGN.md §5)
 - `src/components/layout/` — page shells (SiteLayout)
 
 ## Component Conventions
