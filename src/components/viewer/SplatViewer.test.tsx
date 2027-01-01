@@ -33,6 +33,9 @@ const globe = {
   flyTo: vi.fn(),
   flyHome: vi.fn(),
   resetView: vi.fn(),
+  setWireframe: vi.fn(),
+  setCursor: vi.fn(),
+  setTouchInput: vi.fn(),
   pause: vi.fn(),
   resume: vi.fn(),
   getDebugInfo: vi.fn(debugInfo),
@@ -41,6 +44,9 @@ const globe = {
 
 const scene = {
   resetView: vi.fn(),
+  setWireframe: vi.fn(),
+  setCursor: vi.fn(),
+  setTouchInput: vi.fn(),
   getDebugInfo: vi.fn(debugInfo),
   dispose: vi.fn()
 } satisfies SplatSceneHandle
@@ -107,7 +113,7 @@ describe('SplatViewer', () => {
     vi.clearAllMocks()
     vi.spyOn(console, 'error').mockImplementation(() => {})
     mockGlobe.mockReturnValue(globe)
-    mockScene.mockResolvedValue(scene)
+    mockScene.mockReturnValue(scene)
   })
 
   it('opens on the globe with a pin for every scan', async () => {
@@ -121,7 +127,6 @@ describe('SplatViewer', () => {
         expect.objectContaining({ latitude: 38, longitude: -9 })
       ])
     )
-    expect(screen.getByText('FIG. 01 — Field sites · 2 scans')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Back to globe' })).toBeNull()
   })
 
@@ -140,7 +145,8 @@ describe('SplatViewer', () => {
     expect(globe.flyTo).toHaveBeenCalledWith(outdoor)
     expect(globe.setPins).toHaveBeenLastCalledWith([])
     expect(screen.queryByRole('button', { name: /Open / })).toBeNull()
-    expect(screen.getByText('FIG. 01 — Outdoor scene · Coast · 2026-01-01')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Outdoor scene' })).toBeInTheDocument()
+    expect(screen.getByText('Coast · 2026-01-01')).toBeInTheDocument()
     expect(mockScene).not.toHaveBeenCalled()
 
     await user.click(screen.getByRole('button', { name: 'Back to globe' }))
@@ -160,7 +166,6 @@ describe('SplatViewer', () => {
     expect((await sceneOptions()).tileset).toBe(indoor)
     expect(screen.queryByText(/Imagery © Esri/)).toBeNull()
     await waitFor(() => expect(mockScene.mock.results[0]?.type).toBe('return'))
-    await act(() => mockScene.mock.results[0]?.value)
 
     await user.click(screen.getByRole('button', { name: 'Back to globe' }))
 
@@ -168,21 +173,6 @@ describe('SplatViewer', () => {
     expect(globe.resume).toHaveBeenCalledOnce()
     expect(globe.resetView).toHaveBeenCalledOnce()
     expect(globe.flyHome).not.toHaveBeenCalled()
-  })
-
-  it('disposes an indoor scene that finishes starting after going back', async () => {
-    let finish: (handle: SplatSceneHandle) => void = () => {}
-    mockScene.mockReturnValue(new Promise((resolve) => (finish = resolve)))
-    const user = userEvent.setup()
-    renderViewer()
-    await user.click(await screen.findByRole('button', { name: 'Open Indoor scene, Museum' }))
-    await sceneOptions()
-
-    await user.click(screen.getByRole('button', { name: 'Back to globe' }))
-    expect(scene.dispose).not.toHaveBeenCalled()
-
-    finish(scene)
-    await waitFor(() => expect(scene.dispose).toHaveBeenCalledOnce())
   })
 
   it('toggles the debug panel with the i key', async () => {
@@ -220,7 +210,7 @@ describe('SplatViewer', () => {
     expect(screen.getByText('Loading tiles…')).toBeInTheDocument()
   })
 
-  it('shows the keyboard controls while the scene has focus', async () => {
+  it('shows the keyboard controls while an open scan has focus', async () => {
     mockGlobe.mockImplementation(({ container }) => {
       const canvas = document.createElement('canvas')
       canvas.tabIndex = 0
@@ -239,6 +229,10 @@ describe('SplatViewer', () => {
     expect(screen.queryByText(hint)).toBeNull()
 
     await user.tab()
+    expect(screen.queryByText(hint)).toBeNull()
+
+    await user.click(await screen.findByRole('button', { name: 'Open Outdoor scene, Coast' }))
+    await user.click(screen.getByRole('button', { name: 'Hide description' }))
     expect(screen.getByText(hint)).toBeInTheDocument()
 
     screen.getByRole('button', { name: 'After' }).focus()
@@ -255,9 +249,6 @@ describe('SplatViewer', () => {
     await renderReady()
 
     const reset = await screen.findByRole('button', { name: 'Reset view' })
-    expect(screen.getByRole('figure')).toContainElement(
-      screen.getByText('FIG. 01 — Field sites · 2 scans')
-    )
     expect(screen.queryByText('Loading tiles…')).not.toBeInTheDocument()
 
     await userEvent.click(reset)
@@ -288,6 +279,95 @@ describe('SplatViewer', () => {
     await globeOptions()
     unmount()
     expect(globe.dispose).toHaveBeenCalledOnce()
+  })
+
+  describe('walking', () => {
+    afterEach(() => Reflect.deleteProperty(window, 'matchMedia'))
+
+    async function renderWalking() {
+      const user = userEvent.setup()
+      await renderReady()
+      await user.click(await screen.findByRole('button', { name: 'Open Outdoor scene, Coast' }))
+      expect(screen.queryByRole('button', { name: 'Wireframe' })).toBeNull()
+      const { onWalk } = await globeOptions()
+      act(() => onWalk({ captured: false }))
+      return { user, onWalk }
+    }
+
+    it('toggles the wireframe with its button or the v key, and turns it off on leaving', async () => {
+      const { user, onWalk } = await renderWalking()
+      const toggle = screen.getByRole('button', { name: 'Wireframe' })
+      expect(toggle).toHaveAttribute('aria-pressed', 'false')
+
+      await user.click(toggle)
+      expect(toggle).toHaveAttribute('aria-pressed', 'true')
+      expect(globe.setWireframe).toHaveBeenLastCalledWith(true)
+      await user.keyboard('v')
+      expect(globe.setWireframe).toHaveBeenLastCalledWith(false)
+
+      await user.keyboard('v')
+      act(() => onWalk(null))
+      expect(screen.queryByRole('button', { name: 'Wireframe' })).toBeNull()
+      act(() => onWalk({ captured: false }))
+      expect(screen.getByRole('button', { name: 'Wireframe' })).toHaveAttribute(
+        'aria-pressed',
+        'false'
+      )
+    })
+
+    it('starts with the cursor off, and toggles it with its button or the c key', async () => {
+      const { user } = await renderWalking()
+      const toggle = screen.getByRole('button', { name: 'Cursor' })
+      expect(toggle).toHaveAttribute('aria-pressed', 'false')
+      expect(globe.setCursor).toHaveBeenLastCalledWith(false)
+
+      await user.click(toggle)
+      expect(toggle).toHaveAttribute('aria-pressed', 'true')
+      expect(globe.setCursor).toHaveBeenLastCalledWith(true)
+      await user.keyboard('c')
+      expect(globe.setCursor).toHaveBeenLastCalledWith(false)
+    })
+
+    it('says how to capture the mouse, then how to free it', async () => {
+      const { onWalk } = await renderWalking()
+      expect(screen.getByText(/Click to look around/)).toBeInTheDocument()
+      expect(screen.queryByTestId('walk-stick')).toBeNull()
+      act(() => onWalk({ captured: true }))
+      expect(screen.queryByText(/Click to look around/)).toBeNull()
+      expect(screen.getByText(/Esc free the mouse/)).toBeInTheDocument()
+    })
+
+    it('works the same in a scan with a scene of its own, and ends on going back', async () => {
+      const user = userEvent.setup()
+      renderViewer()
+      await user.click(await screen.findByRole('button', { name: 'Open Indoor scene, Museum' }))
+      const { onStatus, onWalk } = await sceneOptions()
+      act(() => {
+        onStatus({ kind: 'ready' })
+        onWalk({ captured: false })
+      })
+      expect(scene.setCursor).toHaveBeenLastCalledWith(false)
+
+      await user.click(screen.getByRole('button', { name: 'Wireframe' }))
+      expect(scene.setWireframe).toHaveBeenLastCalledWith(true)
+      expect(globe.setWireframe).not.toHaveBeenCalled()
+
+      await user.click(screen.getByRole('button', { name: 'Back to globe' }))
+      expect(screen.queryByText(/W A S D walk/)).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Wireframe' })).toBeNull()
+    })
+
+    it('has on-screen controls on touch screens, with the description collapsed', async () => {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        value: () => ({ matches: true })
+      })
+      await renderWalking()
+      expect(screen.getByTestId('walk-stick')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Jump' })).toBeInTheDocument()
+      expect(screen.queryByText(/Click to look around/)).toBeNull()
+      expect(screen.getByRole('button', { name: 'Show description' })).toBeInTheDocument()
+    })
   })
 
   describe('full screen', () => {
@@ -336,8 +416,7 @@ describe('SplatViewer', () => {
       const exit = await screen.findByRole('button', { name: 'Exit full screen' })
       // The full-screen element is the viewer box, and both controls sit inside it.
       expect(fullscreenElement).toContainElement(exit)
-      const resets = screen.getAllByRole('button', { name: 'Reset view' })
-      expect(resets.some((reset) => fullscreenElement?.contains(reset))).toBe(true)
+      expect(fullscreenElement).toContainElement(screen.getByRole('button', { name: 'Reset view' }))
 
       await user.click(exit)
       expect(exitFullscreen).toHaveBeenCalledOnce()

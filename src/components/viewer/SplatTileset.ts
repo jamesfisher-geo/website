@@ -3,7 +3,8 @@ import type { ReactNode } from 'react'
 export type Vec3 = readonly [x: number, y: number, z: number]
 
 /**
- * Starting camera, in metres.
+ * Starting camera, in metres. In a scan with a `mesh`, the view settles to the nearest place to stand
+ * once the visitor walks.
  * - `globe: false`: scene coordinates, +Y up.
  * - `globe: true`: the tileset's local frame before its root transform (east, north, up; +Z up).
  */
@@ -14,6 +15,12 @@ interface CameraPose {
 
 export interface SplatTilesetOptions {
   url: string
+  /**
+   * Address of the scan's voxel grid file, made from its voxel mesh with
+   * `scripts/build-voxel-grid.mjs`. With one, visitors walk around in the scan. Without one (or
+   * empty), they view it by dragging and zooming.
+   */
+  mesh?: string
   title: string
   description: ReactNode
   date: string
@@ -32,6 +39,8 @@ export interface SplatTilesetOptions {
 
 export class SplatTileset {
   readonly url: string
+  /** Address of the voxel grid visitors walk on, or empty for a scan without one. */
+  readonly mesh: string
   readonly title: string
   readonly description: ReactNode
   readonly date: string
@@ -50,6 +59,7 @@ export class SplatTileset {
 
   constructor({
     url,
+    mesh = '',
     title,
     description,
     date,
@@ -61,6 +71,7 @@ export class SplatTileset {
     verticalOffset = 0
   }: SplatTilesetOptions) {
     this.url = url
+    this.mesh = mesh
     this.title = title
     this.description = description
     this.date = date

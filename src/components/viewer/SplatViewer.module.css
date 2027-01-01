@@ -1,39 +1,17 @@
-/* The second row's minimum stops the description below shifting when the button appears. */
-.figure {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-rows: auto minmax(var(--space-6), auto);
-  align-items: center;
-  gap: var(--space-3) var(--space-4);
-  margin: 0;
-}
-
 .viewer {
-  grid-column: 1 / -1;
-  align-self: stretch;
+  /* Where the bottom-left controls sit. Narrow screens keep the attribution's lines below them. */
+  --viewer-controls-bottom: var(--space-7);
   position: relative;
-  min-height: 73dvh;
-  background: var(--paper);
-  border: var(--border);
-  border-radius: var(--radius-md);
+  width: 100%;
+  height: 100%;
+  background: var(--bg);
   overflow: hidden;
 }
 
-/* The globe floats in the dark, as from orbit. Scans shown on their own keep the paper. */
-.night {
-  background: var(--viewer-night);
-}
-
-/* Blue focus rings vanish on the dark; paper-coloured ones show. */
-.night :focus-visible {
-  outline-color: var(--paper);
-}
-
-/* Full screen: the viewer fills the display edge to edge; the ResizeObserver refits the scene. */
-.viewer:fullscreen {
-  min-height: 100dvh;
-  border: 0;
-  border-radius: 0;
+@media (min-width: 640px) {
+  .viewer {
+    --viewer-controls-bottom: var(--space-4);
+  }
 }
 
 .host {
@@ -51,111 +29,81 @@
   outline-offset: -2px;
 }
 
+/* ── Overlays ─────────────────────────────── */
 .loading,
-.error {
-  position: absolute;
-  left: var(--space-4);
-  bottom: var(--space-4);
-  max-width: calc(100% - 2 * var(--space-4));
-  background: color-mix(in srgb, var(--paper-raised) 92%, transparent);
-  backdrop-filter: blur(8px);
+.error,
+.keys,
+.control,
+.tag {
+  background: var(--overlay);
   border: var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius);
+  font-size: var(--text-xs);
+  line-height: var(--leading-tight);
 }
 
-.loading {
+.loading,
+.error,
+.controls {
+  position: absolute;
+  left: var(--space-3);
+  bottom: var(--viewer-controls-bottom);
+}
+
+.loading,
+.keys {
   padding: var(--space-1) var(--space-2);
-  font-family: var(--font-instr);
-  font-size: var(--text-xs);
-  font-variant-numeric: tabular-nums;
-  color: var(--graphite);
+  color: var(--text-muted);
   pointer-events: none;
 }
 
+.loading {
+  font-variant-numeric: tabular-nums;
+}
+
 .error {
+  max-width: calc(100% - 2 * var(--space-3));
   padding: var(--space-3) var(--space-4);
-  color: var(--red-pencil);
+  color: var(--danger);
   font-size: var(--text-sm);
 }
 
-.caption {
-  grid-area: 2 / 1;
-  font-family: var(--font-instr);
-  font-size: var(--text-xs);
-  color: var(--graphite);
-}
-
-.reset {
-  grid-area: 2 / 2;
-  position: relative;
-  padding: var(--space-1) var(--space-2);
-  background: transparent;
-  border: var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--ink);
-  font-family: var(--font-print);
-  font-size: var(--text-xs);
-  line-height: var(--leading-tight);
-  cursor: pointer;
-  transition: border-color var(--dur-base) var(--ease-out);
-}
-
-/* Keeps the tap target 44px tall (DESIGN.md §5) although the button looks smaller. */
-.reset::before {
-  content: '';
-  position: absolute;
-  inset-inline: 0;
-  top: 50%;
-  height: var(--tap-target);
-  transform: translateY(-50%);
-}
-
-.reset:hover {
-  border-color: var(--rule-strong);
-}
-
-/* Map-style credit in the corner, kept clear of the loading note on the left. */
+/* Map-style credit in the corner. */
 .attribution {
   position: absolute;
   right: 0;
   bottom: 0;
-  margin: 0;
-  padding: var(--space-1) var(--space-2);
-  background: color-mix(in srgb, var(--paper-raised) 92%, transparent);
-  /* Leaves room for the full-screen controls in the bottom-left corner. */
-  max-width: calc(100% - 15rem);
-  border-top-left-radius: var(--radius-md);
-  font-family: var(--font-instr);
-  font-size: var(--text-xs);
-  color: var(--graphite);
+  max-width: none;
+  padding: var(--space-half) var(--space-2);
+  background: var(--overlay);
+  font-size: var(--text-2xs);
+  line-height: var(--leading-tight);
+  color: var(--text-muted);
   pointer-events: none;
 }
 
-/* Key hint while the viewer has focus. Top-left, where the debug panel also sits; never both. */
+@media (min-width: 640px) {
+  .attribution {
+    /* Leaves room for the controls in the bottom-left corner. */
+    max-width: calc(100% - 12rem);
+  }
+}
+
+/* Key hint while an open scan has focus, under the Back control. Touch screens have no use for it. */
 .keys {
   position: absolute;
-  top: var(--space-4);
-  left: var(--space-4);
-  /* Leaves room for the Back control in the top-right corner. */
-  max-width: 55%;
-  margin: 0;
-  padding: var(--space-1) var(--space-2);
-  background: color-mix(in srgb, var(--paper-raised) 92%, transparent);
-  backdrop-filter: blur(8px);
-  border: var(--border);
-  border-radius: var(--radius-md);
-  font-family: var(--font-instr);
-  font-size: var(--text-xs);
-  color: var(--graphite);
-  pointer-events: none;
+  top: calc(var(--header-height) + var(--space-7));
+  left: var(--space-3);
 }
 
-/* Viewer overlay controls (DESIGN.md §9), bottom-left. The loading note shares the corner
-   but only shows before the controls appear. */
+@media (max-width: 899px), (hover: none) {
+  .keys {
+    display: none;
+  }
+}
+
+/* ── Controls ─────────────────────────────── */
 .controls {
-  position: absolute;
-  left: var(--space-4);
-  bottom: var(--space-4);
   display: flex;
   gap: var(--space-2);
 }
@@ -163,19 +111,12 @@
 .control {
   position: relative;
   padding: var(--space-1) var(--space-2);
-  background: color-mix(in srgb, var(--paper-raised) 92%, transparent);
-  backdrop-filter: blur(8px);
-  border: var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--ink);
-  font-family: var(--font-print);
-  font-size: var(--text-xs);
-  line-height: var(--leading-tight);
+  color: var(--text);
   cursor: pointer;
-  transition: border-color var(--dur-base) var(--ease-out);
+  transition: border-color var(--dur-fast) var(--ease-out);
 }
 
-/* Keeps the tap target 44px tall (DESIGN.md §5) although the button looks smaller. */
+/* Keeps the tap target 44px tall although the button looks smaller. */
 .control::before {
   content: '';
   position: absolute;
@@ -186,7 +127,13 @@
 }
 
 .control:hover {
-  border-color: var(--rule-strong);
+  border-color: var(--line-strong);
+}
+
+/* A toggle that is on. */
+.control[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 /* Square icon button: the glyph alone, with the 44px tap target in both directions. */
@@ -204,6 +151,7 @@
 }
 
 .icon {
+  display: block;
   width: var(--space-4);
   height: var(--space-4);
   fill: none;
@@ -213,16 +161,35 @@
   stroke-linejoin: round;
 }
 
-/* Back to the globe, top-right: the key hint and debug panel share the top-left. */
 .back {
   position: absolute;
-  top: var(--space-4);
-  right: var(--space-4);
+  top: calc(var(--header-height) + var(--space-2));
+  left: var(--space-3);
 }
 
+/* In the exact middle, where the scene's circle is centred. The dark edge shows on pale rock. */
+.crosshair {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 17px;
+  height: 17px;
+  transform: translate(-50%, -50%);
+  fill: none;
+  stroke: white;
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+
+.crosshairEdge {
+  stroke: rgb(0 0 0 / 0.45);
+  stroke-width: 3.5;
+}
+
+/* ── Pins ─────────────────────────────────── */
 /*
  * The clickable part of a scan's pin. The pin itself is drawn in 3-D by the scene; this invisible
- * 44px target sits over its head (the scene sets `translate`) and carries the focus ring.
+ * 44px target sits over its head (the scene sets `translate`) and carries the tag and focus ring.
  */
 .pin {
   position: absolute;
@@ -250,116 +217,33 @@
   z-index: 1;
 }
 
-/*
- * The luggage tag. Its mount starts at the pin's head (the button's centre); the string runs from
- * there to the tag's eyelet, and the tag hangs off the eyelet, a little askew.
- */
-.tagMount {
+/* The scan's title, beside the pin's head on the side the scene picks (tagSide.ts). */
+.tag {
   position: absolute;
   top: 50%;
-  left: 50%;
-  opacity: 0;
-  visibility: hidden;
-  transition:
-    opacity var(--dur-base) var(--ease-out),
-    visibility 0s linear var(--dur-base);
-  pointer-events: none;
-}
-
-.pin:hover .tagMount,
-.pin:focus-visible .tagMount {
-  opacity: 1;
-  visibility: visible;
-  transition: opacity var(--dur-base) var(--ease-out);
-}
-
-.tagString {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 26px;
-  height: 12px;
-  overflow: visible;
-  fill: none;
-  stroke: var(--graphite);
-  stroke-width: 1;
-  stroke-linecap: round;
-}
-
-/*
- * The card, with the clipped corners of a shipping tag. Clip paths cut off borders, so the outline
- * is this outer layer in --rule-strong showing 1px around the inner card.
- */
-.tag {
-  --tag-corner: 8px;
-  --tag-eyelet: 11px;
-  position: absolute;
-  /* Puts the eyelet's centre at the string's end. */
-  top: 8.5px;
-  left: calc(25px - var(--tag-eyelet));
-  translate: 0 -50%;
-  rotate: -3deg;
-  transform-origin: var(--tag-eyelet) 50%;
-  display: block;
-  padding: 1px;
-  background: var(--rule-strong);
-  clip-path: polygon(
-    var(--tag-corner) 0,
-    100% 0,
-    100% 100%,
-    var(--tag-corner) 100%,
-    0 calc(100% - var(--tag-corner)),
-    0 var(--tag-corner)
-  );
-}
-
-.tagCard {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-3) var(--space-1) var(--space-1);
-  background: var(--paper-sunken);
-  clip-path: polygon(
-    calc(var(--tag-corner) - 0.5px) 0,
-    100% 0,
-    100% 100%,
-    calc(var(--tag-corner) - 0.5px) 100%,
-    0 calc(100% - var(--tag-corner) + 0.5px),
-    0 calc(var(--tag-corner) - 0.5px)
-  );
-}
-
-/* The eyelet: a punched hole in a reinforcing ring of darker card. */
-.tagHole {
-  flex: none;
-  width: var(--space-2);
-  height: var(--space-2);
-  margin-left: calc(var(--tag-eyelet) - var(--space-1) - var(--space-2) / 2 - 1px);
-  border: 2px solid var(--rule-strong);
-  border-radius: 50%;
-  background: var(--paper);
-}
-
-.tagText {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  /*
-   * A narrow, fixed card like a real tag: longer names wrap. The width is 9 characters of the
-   * tag's own type (54px at 10px), plus the padding and rule beside them.
-   */
-  width: calc(9ch + var(--space-2) + 1px);
-  padding-left: var(--space-2);
-  border-left: 1px dashed var(--rule-strong);
-  /* Typed in the figure caption's face, a size down. */
-  font-family: var(--font-instr);
-  font-size: var(--text-2xs);
-  line-height: var(--leading-tight);
-  overflow-wrap: anywhere;
+  left: calc(100% - var(--space-3));
+  width: max-content;
+  /* Longer titles wrap. tagSide.ts allows for this width. */
+  max-width: 6rem;
+  padding: var(--space-half) var(--space-2);
+  color: var(--text);
   text-align: left;
+  transform: translateY(-50%);
+  transition: border-color var(--dur-fast) var(--ease-out);
 }
 
-.tagTitle {
-  font-weight: 500;
-  color: var(--ink);
+@media (min-width: 640px) {
+  .tag {
+    max-width: 11rem;
+  }
+}
+
+.pin[data-side='left'] .tag {
+  left: auto;
+  right: calc(100% - var(--space-3));
+}
+
+.pin:hover .tag,
+.pin:focus-visible .tag {
+  border-color: var(--accent);
 }

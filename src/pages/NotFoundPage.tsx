@@ -3,9 +3,9 @@ import { PlaceholderPage } from './PlaceholderPage'
 
 export function NotFoundPage() {
   return (
-    <PlaceholderPage eyebrow="404 / Off the map" title="This page isn’t on the map">
+    <PlaceholderPage title="This page isn’t on the map">
       <p>
-        The address may have changed. <Link to="/">Return to the start</Link>.
+        The address may have changed. <Link to="/">Return to the globe</Link>.
       </p>
     </PlaceholderPage>
   )

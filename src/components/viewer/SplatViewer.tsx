@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { GlobeSceneHandle } from './createGlobeScene'
 import type { SplatSceneHandle, SplatSceneStatus } from './createSplatScene'
+import { ScanPanel } from './ScanPanel'
 import { SplatDebugPanel } from './SplatDebugPanel'
 import type { SplatTileset } from './SplatTileset'
 import styles from './SplatViewer.module.css'
+import { TouchControls } from './TouchControls'
+import type { WalkState } from './walkMode'
 
 export interface SplatViewerProps {
   /** Every scan, each shown as a pin on the globe. */
@@ -45,37 +48,21 @@ function canFullscreen() {
   return typeof document !== 'undefined' && document.fullscreenEnabled === true
 }
 
-/**
- * A scan's name typed on a manila luggage tag, tied to its pin's head with a loop of string. It shows
- * while the pin is hovered or focused; the pin's own accessible name already says the same.
- */
-function LuggageTag({ tileset }: { tileset: SplatTileset }) {
-  return (
-    <span className={styles.tagMount} aria-hidden="true">
-      <svg className={styles.tagString} viewBox="0 0 26 12" focusable="false">
-        <path d="M1 1 C 6 10, 16.5 12, 25 8.5" />
-      </svg>
-      <span className={styles.tag}>
-        <span className={styles.tagCard}>
-          <span className={styles.tagHole} />
-          <span className={styles.tagText}>
-            <span className={styles.tagTitle}>{tileset.title}</span>
-          </span>
-        </span>
-      </span>
-    </span>
-  )
-}
-
-function figureCaption(tilesets: readonly SplatTileset[], selected: SplatTileset | null) {
-  if (!selected) return `FIG. 01 — Field sites · ${tilesets.length} scans`
-  return `FIG. 01 — ${selected.title} · ${selected.location} · ${selected.date}`
+/** Phones and tablets: a finger to point with, and no mouse. */
+function isTouchScreen() {
+  // jsdom has no matchMedia.
+  return window.matchMedia?.('(hover: none) and (pointer: coarse)').matches ?? false
 }
 
 /**
  * The journal's 3-D viewer. It opens on a globe with a pin at each scan's site. A georeferenced
  * scan is flown to on the globe; any other scan, such as an indoor one, opens in a scene of its
- * own while the globe waits, paused, behind it. A Back control returns to the opening globe view.
+ * own while the globe waits, paused, behind it. An open scan is described in a panel, and a Back
+ * control returns to the opening globe view.
+ *
+ * A scan that comes with a voxel grid is explored on foot, with a button to draw the voxels' edges,
+ * another for a cursor that shows the angle of the surface, and a stick and Jump button on touch
+ * screens.
  */
 export function SplatViewer({ tilesets, selected, onSelect }: SplatViewerProps) {
   const viewerRef = useRef<HTMLDivElement>(null)
@@ -92,27 +79,50 @@ export function SplatViewer({ tilesets, selected, onSelect }: SplatViewerProps) 
   const [debugOpen, setDebugOpen] = useState(false)
   const [focused, setFocused] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
+  const [walk, setWalk] = useState<WalkState | null>(null)
+  const [wireframe, setWireframe] = useState(false)
+  /** Off from the start, and kept from one scan to the next. */
+  const [cursor, setCursor] = useState(false)
+  const [touchScreen] = useState(isTouchScreen)
+  const walking = walk !== null
 
   /** A scan that opens in its own scene rather than on the globe. */
   const standalone = selected !== null && !selected.globe
   const status = standalone ? sceneStatus : globeStatus
 
-  const getDebugInfo = useCallback(
-    () => (standalone ? sceneRef.current : globe)?.getDebugInfo() ?? null,
-    [standalone, globe]
-  )
+  /** The scene on show. */
+  const getScene = useCallback(() => (standalone ? sceneRef.current : globe), [standalone, globe])
+  const getDebugInfo = useCallback(() => getScene()?.getDebugInfo() ?? null, [getScene])
+
+  const onWalk = useCallback((next: WalkState | null) => {
+    setWalk(next)
+    // Each visit starts with the splats alone.
+    if (!next) setWireframe(false)
+  }, [])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key.toLowerCase() !== 'i' || event.repeat) return
+      const key = event.key.toLowerCase()
+      if (!['i', 'v', 'c'].includes(key) || event.repeat) return
       // Modifiers leave browser shortcuts such as Ctrl+Shift+I for dev tools alone.
       if (event.ctrlKey || event.metaKey || event.altKey) return
       if (isFormControl(event.target)) return
-      setDebugOpen((open) => !open)
+      if (key === 'i') setDebugOpen((open) => !open)
+      else if (!walking) return
+      else if (key === 'v') setWireframe((shown) => !shown)
+      else setCursor((shown) => !shown)
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
+  }, [walking])
+
+  useEffect(() => {
+    if (walking) getScene()?.setWireframe(wireframe)
+  }, [getScene, walking, wireframe])
+
+  useEffect(() => {
+    if (walking) getScene()?.setCursor(cursor)
+  }, [getScene, walking, cursor])
 
   useEffect(() => {
     // Also catches Esc and the browser's own exit, which bypass the button.
@@ -141,7 +151,13 @@ export function SplatViewer({ tilesets, selected, onSelect }: SplatViewerProps) 
     import('./createGlobeScene')
       .then(({ createGlobeScene }) => {
         if (cancelled) return
-        handle = createGlobeScene({ container, onStatus })
+        handle = createGlobeScene({
+          container,
+          onStatus,
+          onWalk: (next) => {
+            if (!cancelled) onWalk(next)
+          }
+        })
         setGlobe(handle)
       })
       .catch((error: unknown) => {
@@ -153,8 +169,9 @@ export function SplatViewer({ tilesets, selected, onSelect }: SplatViewerProps) 
       cancelled = true
       handle?.dispose()
       setGlobe(null)
+      onWalk(null)
     }
-  }, [])
+  }, [onWalk])
 
   // Moves the globe to follow the selection.
   const shownRef = useRef<SplatTileset | null>(null)
@@ -206,13 +223,16 @@ export function SplatViewer({ tilesets, selected, onSelect }: SplatViewerProps) 
     }
 
     import('./createSplatScene')
-      .then(({ createSplatScene }) => createSplatScene({ container, tileset: selected, onStatus }))
-      .then((scene) => {
-        if (cancelled) {
-          scene.dispose()
-          return
-        }
-        sceneRef.current = scene
+      .then(({ createSplatScene }) => {
+        if (cancelled) return
+        sceneRef.current = createSplatScene({
+          container,
+          tileset: selected,
+          onStatus,
+          onWalk: (next) => {
+            if (!cancelled) onWalk(next)
+          }
+        })
       })
       .catch((error: unknown) => {
         console.error('Failed to start the splat viewer', error)
@@ -223,84 +243,138 @@ export function SplatViewer({ tilesets, selected, onSelect }: SplatViewerProps) 
       cancelled = true
       sceneRef.current?.dispose()
       sceneRef.current = null
+      onWalk(null)
     }
-  }, [selected])
+  }, [selected, onWalk])
 
-  const resetView = () => (standalone ? sceneRef.current : globe)?.resetView()
+  const resetView = () => getScene()?.resetView()
 
   return (
-    <figure className={styles.figure}>
-      {/* Focus events bubble from the canvas and the pins. */}
-      <div
-        ref={viewerRef}
-        className={standalone ? styles.viewer : `${styles.viewer} ${styles.night}`}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
-      >
-        <div ref={globeHostRef} className={styles.host} hidden={standalone} />
-        {standalone && <div ref={sceneHostRef} className={styles.host} />}
+    // Focus events bubble from the canvas and the overlays.
+    <div
+      ref={viewerRef}
+      className={styles.viewer}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+    >
+      <div ref={globeHostRef} className={styles.host} hidden={standalone} />
+      {standalone && <div ref={sceneHostRef} className={styles.host} />}
 
-        {/* Over each 3-D pin's head: the scene moves them, and hides them beyond the horizon. */}
-        {globe &&
-          selected === null &&
-          tilesets.map((tileset) => (
-            <button
-              key={`${tileset.url}|${tileset.title}`}
-              ref={(element) => {
-                if (element) pinRefs.current.set(tileset, element)
-                else pinRefs.current.delete(tileset)
-              }}
-              type="button"
-              className={styles.pin}
-              aria-label={`Open ${tileset.title}, ${tileset.location}`}
-              onClick={() => onSelect(tileset)}
-            >
-              <LuggageTag tileset={tileset} />
-            </button>
-          ))}
-
-        {debugOpen && <SplatDebugPanel getInfo={getDebugInfo} />}
-
-        {/* The canvas label already describes the keys to screen readers. */}
-        {focused && !debugOpen && (
-          <p className={styles.keys} aria-hidden="true">
-            W A S D move · E Q up/down · ← → ↑ ↓ look · Shift faster
-          </p>
-        )}
-
-        {selected !== null && (
+      {/* Over each 3-D pin's head: the scene moves them, and hides them beyond the horizon. */}
+      {globe &&
+        selected === null &&
+        tilesets.map((tileset) => (
           <button
+            key={`${tileset.url}|${tileset.title}`}
+            ref={(element) => {
+              if (element) pinRefs.current.set(tileset, element)
+              else pinRefs.current.delete(tileset)
+            }}
             type="button"
-            className={`${styles.control} ${styles.back}`}
-            aria-label="Back to globe"
-            onClick={() => onSelect(null)}
+            className={styles.pin}
+            aria-label={`Open ${tileset.title}, ${tileset.location}`}
+            onClick={() => onSelect(tileset)}
           >
-            ← Back
+            {/* The button's own name already says this. */}
+            <span className={styles.tag} aria-hidden="true">
+              {tileset.title}
+            </span>
           </button>
-        )}
+        ))}
 
-        {!standalone && (
-          <p className={styles.attribution}>
-            Imagery © Esri, Maxar, Earthstar Geographics · Elevation: Mapzen, USGS SRTM &amp;
-            GMTED2010, NOAA ETOPO1, Copernicus EU-DEM
-          </p>
-        )}
+      {/* The circle around it is drawn in the scene, lying on the surface. */}
+      {walking && cursor && (
+        <svg className={styles.crosshair} viewBox="0 0 17 17" aria-hidden="true" focusable="false">
+          <path className={styles.crosshairEdge} d="M8.5 1v15M1 8.5h15" />
+          <path d="M8.5 1v15M1 8.5h15" />
+        </svg>
+      )}
 
-        {status.kind === 'loading' && (
-          <p className={styles.loading} role="status">
-            Loading tiles… {/* Hidden from screen readers, which would announce every percent. */}
-            <span aria-hidden="true">{Math.round(status.progress * 100)}%</span>
-          </p>
-        )}
+      {debugOpen && <SplatDebugPanel getInfo={getDebugInfo} />}
 
-        {/* Inside the viewer, so the controls stay reachable while it fills the screen. */}
-        {status.kind === 'ready' && (fullscreen || canFullscreen()) && (
-          <div className={styles.controls}>
-            {fullscreen && (
-              <button type="button" className={styles.control} onClick={resetView}>
-                Reset view
-              </button>
-            )}
+      {/* The canvas label already describes the keys to screen readers. */}
+      {walk && !touchScreen && !debugOpen && (
+        <p className={styles.keys} aria-hidden="true">
+          {!walk.captured && (
+            <>
+              Click to look around
+              <br />
+            </>
+          )}
+          W A S D walk · Space jump · Shift run
+          <br />V wireframe · C cursor{walk.captured && ' · Esc free the mouse'}
+        </p>
+      )}
+      {focused && selected !== null && !walking && !debugOpen && (
+        <p className={styles.keys} aria-hidden="true">
+          W A S D move · E Q up/down · ← → ↑ ↓ look · Shift faster
+        </p>
+      )}
+
+      {selected !== null && (
+        <button
+          type="button"
+          className={`${styles.control} ${styles.back}`}
+          aria-label="Back to globe"
+          onClick={() => onSelect(null)}
+        >
+          ← Back
+        </button>
+      )}
+
+      {selected !== null && (
+        <ScanPanel
+          key={`${selected.url}|${selected.title}`}
+          tileset={selected}
+          startCollapsed={touchScreen}
+        />
+      )}
+
+      {walking && touchScreen && (
+        <TouchControls onChange={(input) => getScene()?.setTouchInput(input)} />
+      )}
+
+      {!standalone && (
+        <p className={styles.attribution}>
+          Imagery © Esri, Maxar, Earthstar Geographics · Elevation: Mapzen, USGS SRTM &amp;
+          GMTED2010, NOAA ETOPO1, Copernicus EU-DEM
+        </p>
+      )}
+
+      {status.kind === 'loading' && (
+        <p className={styles.loading} role="status">
+          Loading tiles… {/* Hidden from screen readers, which would announce every percent. */}
+          <span aria-hidden="true">{Math.round(status.progress * 100)}%</span>
+        </p>
+      )}
+
+      {/* Inside the viewer, so the controls stay reachable while it fills the screen. */}
+      {status.kind === 'ready' && (
+        <div className={styles.controls}>
+          <button type="button" className={styles.control} onClick={resetView}>
+            Reset view
+          </button>
+          {walking && (
+            <button
+              type="button"
+              className={styles.control}
+              aria-pressed={wireframe}
+              onClick={() => setWireframe(!wireframe)}
+            >
+              Wireframe
+            </button>
+          )}
+          {walking && (
+            <button
+              type="button"
+              className={styles.control}
+              aria-pressed={cursor}
+              onClick={() => setCursor(!cursor)}
+            >
+              Cursor
+            </button>
+          )}
+          {(fullscreen || canFullscreen()) && (
             <button
               type="button"
               className={`${styles.control} ${styles.iconControl}`}
@@ -310,23 +384,15 @@ export function SplatViewer({ tilesets, selected, onSelect }: SplatViewerProps) 
             >
               <FullscreenIcon exit={fullscreen} />
             </button>
-          </div>
-        )}
-
-        {status.kind === 'error' && (
-          <p className={styles.error} role="alert">
-            {status.message}
-          </p>
-        )}
-      </div>
-
-      {status.kind === 'ready' && (
-        <button type="button" className={styles.reset} onClick={resetView}>
-          Reset view
-        </button>
+          )}
+        </div>
       )}
-      {/* HTML requires figcaption to be first or last in a figure; the grid sets its position. */}
-      <figcaption className={styles.caption}>{figureCaption(tilesets, selected)}</figcaption>
-    </figure>
+
+      {status.kind === 'error' && (
+        <p className={styles.error} role="alert">
+          {status.message}
+        </p>
+      )}
+    </div>
   )
 }

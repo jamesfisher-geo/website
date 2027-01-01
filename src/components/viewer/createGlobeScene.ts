@@ -5,29 +5,39 @@ import {
   TilesFadePlugin,
   XYZTilesOverlay
 } from '3d-tiles-renderer/plugins'
-import { MathUtils, Matrix4, Object3D, Quaternion, Vector3, WebGLRenderer } from 'three'
+import { MathUtils, Matrix4, Object3D, Quaternion, Vector2, Vector3, WebGLRenderer } from 'three'
 import { fetchTerrainHeight } from './fetchTerrainHeight'
 import { createGlobeFlight, FLIGHT_SECONDS } from './globeFlight'
 import type { GlobePose } from './globeFlight'
 import { createGlobePins } from './globePins'
-import { createGlobeSky } from './globeSky'
 import type { PinSite } from './globePins'
+import { createGlobeSky } from './globeSky'
+import { spinPose } from './globeSpin'
 import { createKeyboardFlight } from './keyboardFlight'
 import { placePin } from './pinProjection'
 import { robustScanBase } from './scanBase'
 import { dayOfYearFromDate } from './solarPosition'
 import type { PinPlacement } from './pinProjection'
+import { createPrefetchView } from './prefetchView'
 import {
+  accentColor,
   createSceneCore,
   createSplatTiles,
+  DEBUG_LOOK_DISTANCE,
   KEYBOARD_HINT,
   prefersReducedMotion,
   tilesDebugInfo,
   toVec3,
-  trackLoadStatus
+  trackLoadStatus,
+  WALK_HINT
 } from './sceneShared'
 import type { SplatSceneDebugInfo, SplatSceneStatus } from './sceneShared'
 import type { SplatTileset } from './SplatTileset'
+import { tagSides } from './tagSide'
+import { loadVoxelGrid } from './voxelGrid'
+import type { VoxelGrid } from './voxelGrid'
+import { createWalk } from './walkMode'
+import type { Walk, WalkHandle, WalkState } from './walkMode'
 
 const ESRI_WORLD_IMAGERY =
   'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
@@ -38,17 +48,17 @@ const AWS_TERRARIUM_MAX_ZOOM = 15
 /** Far enough to see the whole globe before the controls first adjust it. */
 const GLOBE_FAR = 2e7
 /**
- * The opening view: above the mid-Atlantic, high enough that North America and Europe are both
- * on the disc, with Crete and the Rockies just inside the horizon.
+ * The opening view: high above Europe, a little east of the scans. The globe turns eastward from
+ * here, so both sites cross the disc and stay in view for the first half minute.
  */
-const HOME = { latDeg: 40, lonDeg: -35, heightM: 1.3e7 }
+const HOME = { latDeg: 40, lonDeg: 25, heightM: 1.3e7 }
+/** The most of the viewer's narrower side the globe may span at home, so phones see all of it. */
+const HOME_MAX_SPAN = 0.85
 /**
  * Closest the globe camera may get, in metres: to the point it zooms towards, and above the
  * terrain. GlobeControls keeps the near plane at least 1 m, so going closer would clip the splats.
  */
 const GLOBE_MIN_DISTANCE = 1
-/** Globe controls orbit the point under the cursor, so the debug look-at is a point ahead instead. */
-const DEBUG_LOOK_DISTANCE = 10
 const GLOBE_LABEL = `3-D globe of the journal's scans. Drag to rotate, scroll to zoom. ${KEYBOARD_HINT}`
 
 export interface GlobePin {
@@ -62,9 +72,11 @@ export interface GlobeSceneOptions {
   container: HTMLElement
   /** Loading state of whatever is being shown: the globe at home, or the scan flown to. */
   onStatus: (status: SplatSceneStatus) => void
+  /** Called as walking begins, as the mouse is captured or let go, and with null as it ends. */
+  onWalk: (walk: WalkState | null) => void
 }
 
-export interface GlobeSceneHandle {
+export interface GlobeSceneHandle extends WalkHandle {
   setPins: (pins: readonly GlobePin[]) => void
   /** Loads a georeferenced scan, if it isn't already, and flies to its starting camera. */
   flyTo: (tileset: SplatTileset) => void
@@ -120,7 +132,15 @@ interface Scan {
   frame: Promise<Matrix4>
 }
 
-type View = { kind: 'home' } | { kind: 'scan'; tileset: SplatTileset; scan: Scan; frame: Matrix4 }
+type View =
+  | { kind: 'home' }
+  | {
+      kind: 'scan'
+      tileset: SplatTileset
+      frame: Matrix4
+      /** For scans that are explored on foot. */
+      walk: Walk | null
+    }
 
 /**
  * A satellite-imagery globe with terrain, the journal's georeferenced scans placed on it, and HTML
@@ -131,10 +151,17 @@ type View = { kind: 'home' } | { kind: 'scan'; tileset: SplatTileset; scan: Scan
  * local vertical until its base sits on the ground, plus `verticalOffset`. The base comes from the
  * leaf tiles, not the root box, so stray splats far from the scan don't throw it off.
  *
+ * A scan with a voxel grid is explored on foot (see walkMode.ts): the flight ends at eye height, and
+ * the walk then has the camera until the visitor leaves. Any other scan keeps the globe's controls.
+ *
  * WebGLRenderer, not WebGPU: the terrain plugin raises the ground by patching GLSL in
  * `onBeforeCompile`, which WebGPURenderer never calls, so the terrain would render flat.
  */
-export function createGlobeScene({ container, onStatus }: GlobeSceneOptions): GlobeSceneHandle {
+export function createGlobeScene({
+  container,
+  onStatus,
+  onWalk
+}: GlobeSceneOptions): GlobeSceneHandle {
   // A reversed depth buffer keeps depth precise across planet-scale near/far ranges.
   const renderer = new WebGLRenderer({
     antialias: false,
@@ -197,11 +224,19 @@ export function createGlobeScene({ container, onStatus }: GlobeSceneOptions): Gl
   camera.far = GLOBE_FAR
   camera.updateProjectionMatrix()
 
+  /** The usual height, or higher where a narrow viewer would cut off the globe's sides. */
+  const homeHeight = () => {
+    const halfHeight = Math.tan(MathUtils.degToRad(camera.fov / 2))
+    const halfAngle = Math.atan(halfHeight * Math.min(camera.aspect, 1))
+    const radius = ellipsoid.radius.x
+    return Math.max(HOME.heightM, radius / Math.sin(HOME_MAX_SPAN * halfAngle) - radius)
+  }
+
   const homePose = (): GlobePose => {
     const position = ellipsoid.getCartographicToPosition(
       MathUtils.degToRad(HOME.latDeg),
       MathUtils.degToRad(HOME.lonDeg),
-      HOME.heightM,
+      homeHeight(),
       new Vector3()
     )
     // North up: the Earth's axis, seen from above the mid-latitudes.
@@ -210,11 +245,58 @@ export function createGlobeScene({ container, onStatus }: GlobeSceneOptions): Gl
   }
 
   let view: View = { kind: 'home' }
-  const viewPose = () => (view.kind === 'home' ? homePose() : scanPose(view.tileset, view.frame))
+  const viewPose = () => {
+    if (view.kind === 'home') return homePose()
+    return view.walk?.startPose() ?? scanPose(view.tileset, view.frame)
+  }
+
+  // ── Walking ────────────────────────────────────────────────────
+  const accent = accentColor(container)
+  /** The walk that has the camera, once its flight has landed. */
+  let walking: Walk | null = null
+
+  const beginWalk = () => {
+    if (view.kind !== 'scan' || !view.walk) return
+    walking = view.walk
+    // The walk drives the camera; the globe controls would fight it.
+    controls.enabled = false
+    walking.begin()
+    onWalk({ captured: document.pointerLockElement === canvas })
+    // The pin that opened the scan is gone, so the keys would otherwise go nowhere.
+    if (document.activeElement === document.body) canvas.focus({ preventScroll: true })
+  }
+
+  /** Hands the camera back. The controls refit the clip planes when they next adjust it. */
+  const leaveScan = () => {
+    if (view.kind === 'scan') view.walk?.dispose()
+    if (!walking) return
+    walking = null
+    controls.enabled = true
+    controls.resetState()
+    onWalk(null)
+  }
+
+  // ── Idle rotation ──────────────────────────────────────────────
+  // The globe turns until the visitor first takes over, then stays still for the rest of the visit.
+  let spinning = !prefersReducedMotion()
+  const stopSpinning = () => {
+    spinning = false
+  }
+  canvas.addEventListener('pointerdown', stopSpinning)
+  canvas.addEventListener('wheel', stopSpinning, { passive: true })
+  canvas.addEventListener('keydown', ({ key }) => {
+    // Tab only moves focus past the globe.
+    if (key !== 'Tab') stopSpinning()
+  })
 
   // ── Camera flights ─────────────────────────────────────────────
   let flight: { poseAt: ReturnType<typeof createGlobeFlight>; elapsed: number } | null = null
   const flightPose: GlobePose = { position: new Vector3(), quaternion: new Quaternion() }
+
+  const prefetch = createPrefetchView()
+  const prefetchPose = (tiles: TilesRenderer, pose: GlobePose) => {
+    prefetch.show(tiles, pose, camera, renderer.getSize(new Vector2()))
+  }
 
   const placeCamera = ({ position, quaternion }: GlobePose) => {
     camera.position.copy(position)
@@ -224,12 +306,14 @@ export function createGlobeScene({ container, onStatus }: GlobeSceneOptions): Gl
 
   const endFlight = () => {
     flight = null
+    prefetch.clear()
     controls.enabled = true
     controls.resetState()
   }
 
   const jumpTo = (pose: GlobePose) => {
     if (flight) endFlight()
+    prefetch.clear()
     placeCamera(pose)
     controls.adjustCamera(camera)
     controls.resetState()
@@ -239,6 +323,7 @@ export function createGlobeScene({ container, onStatus }: GlobeSceneOptions): Gl
   const flyToPose = (pose: GlobePose) => {
     if (prefersReducedMotion()) {
       jumpTo(pose)
+      beginWalk()
       return
     }
     const from = { position: camera.position.clone(), quaternion: camera.quaternion.clone() }
@@ -307,6 +392,10 @@ export function createGlobeScene({ container, onStatus }: GlobeSceneOptions): Gl
     })
     scan = { tiles, frame, getStatus: () => status }
     tiles.addEventListener('load-root-tileset', () => {
+      // Before the first tile is requested, so the scan isn't reported ready with only that one.
+      if (shownScan === scan && tiles.root?.transform) {
+        prefetchPose(tiles, scanPose(tileset, new Matrix4().fromArray(tiles.root.transform)))
+      }
       void pinToTerrain(tiles, tileset).then(resolveFrame)
     })
     tiles.addEventListener('load-error', ({ tile }) => {
@@ -317,12 +406,34 @@ export function createGlobeScene({ container, onStatus }: GlobeSceneOptions): Gl
     return scan
   }
 
+  const grids = new Map<SplatTileset, Promise<VoxelGrid | null>>()
+
+  /** The scan's voxel grid, or null without one. Failing to load costs walking, not the scan. */
+  const loadGrid = (tileset: SplatTileset) => {
+    if (!tileset.mesh) return null
+    let grid = grids.get(tileset)
+    if (!grid) {
+      grid = loadVoxelGrid(tileset.mesh, pinning.signal).catch((error: unknown) => {
+        if (!pinning.signal.aborted) {
+          console.warn('Could not load the voxel grid; showing the scan without walking.', error)
+        }
+        // Tried again the next time the scan is opened.
+        grids.delete(tileset)
+        return null
+      })
+      grids.set(tileset, grid)
+    }
+    return grid
+  }
+
   // Bumped by every navigation, so a scan that finishes loading after the user has moved on
   // doesn't pull the camera back to it.
   let navigation = 0
 
   const flyTo = (tileset: SplatTileset) => {
+    stopSpinning()
     const token = ++navigation
+    prefetch.clear()
     const scan = scans.get(tileset) ?? loadScan(tileset)
     shownScan = scan
     onStatus(scan.getStatus())
@@ -332,15 +443,43 @@ export function createGlobeScene({ container, onStatus }: GlobeSceneOptions): Gl
     )
     scan.frame
       .then((frame) => {
+        // Pinning moved the scan, and the voxel grid may still be loading.
+        if (token === navigation) prefetchPose(scan.tiles, scanPose(tileset, frame))
+      })
+      .catch(() => {})
+    Promise.all([scan.frame, loadGrid(tileset)])
+      .then(([frame, grid]) => {
         if (token !== navigation) return
-        view = { kind: 'scan', tileset, scan, frame }
-        flyToPose(scanPose(tileset, frame))
+        const walk =
+          grid &&
+          createWalk({
+            scene,
+            camera,
+            canvas,
+            tileset,
+            grid,
+            splats: scan.tiles.group,
+            frame,
+            wireframeColor: accent,
+            onCapture: (captured) => onWalk({ captured }),
+            requestRender
+          })
+        leaveScan()
+        view = { kind: 'scan', tileset, frame, walk }
+        if (walk) {
+          canvas.setAttribute('aria-label', `3-D scene: ${tileset.title}. ${WALK_HINT}`)
+        }
+        const pose = viewPose()
+        prefetchPose(scan.tiles, pose)
+        flyToPose(pose)
       })
       .catch(() => {})
   }
 
   const flyHome = () => {
     navigation++
+    prefetch.clear()
+    leaveScan()
     shownScan = null
     view = { kind: 'home' }
     onStatus(homeStatus)
@@ -349,22 +488,8 @@ export function createGlobeScene({ container, onStatus }: GlobeSceneOptions): Gl
   }
 
   // ── Pins ───────────────────────────────────────────────────────
-  // The pins take their plastics from the design tokens, like a box of mixed map pins.
-  const tokens = getComputedStyle(container)
-  const token = (name: string, fallback: string) => tokens.getPropertyValue(name).trim() || fallback
-  const markers = createGlobePins(scene, {
-    heads: [
-      token('--pin-red', 'red'),
-      token('--pin-blue', 'lightskyblue'),
-      token('--pin-yellow', 'gold'),
-      token('--pin-green', 'limegreen'),
-      token('--pin-orange', 'orange'),
-      token('--pin-purple', 'mediumpurple')
-    ],
-    needle: token('--graphite', 'gray')
-  })
-  let pins: { element: HTMLElement; site: PinSite }[] = []
-  const placement: PinPlacement = { x: 0, y: 0, visible: false }
+  const markers = createGlobePins(scene, accent)
+  let pins: { element: HTMLElement; site: PinSite; placement: PinPlacement }[] = []
 
   const setPins = (next: readonly GlobePin[]) => {
     pins = next.map(({ latitude, longitude, element }) => {
@@ -372,6 +497,7 @@ export function createGlobeScene({ container, onStatus }: GlobeSceneOptions): Gl
       const lon = MathUtils.degToRad(longitude)
       return {
         element,
+        placement: { x: 0, y: 0, visible: false },
         site: {
           point: ellipsoid.getCartographicToPosition(lat, lon, 0, new Vector3()),
           normal: ellipsoid.getCartographicToNormal(lat, lon, new Vector3())
@@ -382,20 +508,30 @@ export function createGlobeScene({ container, onStatus }: GlobeSceneOptions): Gl
     requestRender()
   }
 
-  /** Sizes the 3-D pins for this frame and keeps each button over its pin's head. */
+  /** Fits the 3-D pins to this frame and keeps each button over its pin's head. */
   const placePins = () => {
     const heads = markers.update(camera)
     const { clientWidth, clientHeight } = container
-    pins.forEach(({ element, site }, index) => {
+    pins.forEach(({ site, placement }, index) => {
       const head = heads[index] ?? site.point
       placePin(head, site.normal, camera, clientWidth, clientHeight, placement)
+    })
+    const sides = tagSides(
+      pins.map(({ placement }) => placement),
+      clientWidth
+    )
+    pins.forEach(({ element, placement }, index) => {
       // The button is hidden with its pin's foot, once the site has turned past the horizon.
       element.hidden = !placement.visible
       element.style.translate = `${placement.x}px ${placement.y}px`
+      element.dataset.side = sides[index]
       // Buttons stay hidden until first placed here, so they don't flash in the corner.
       element.dataset.placed = ''
     })
   }
+
+  /** The globe holds still while a pin is pointed at or focused, so it doesn't slide away. */
+  const isPinHeld = () => pins.some(({ element }) => element.matches(':hover, :focus-visible'))
 
   // ── Sky ────────────────────────────────────────────────────────
   // Near the ground, a daylight sky lit for the scan's month; from orbit, the dark of space.
@@ -435,12 +571,21 @@ export function createGlobeScene({ container, onStatus }: GlobeSceneOptions): Gl
       placeCamera(flight.poseAt(t, flightPose))
       // Keeps the clip planes fitted and the camera above the terrain on the way.
       controls.adjustCamera(camera)
-      if (t >= 1) endFlight()
+      if (t >= 1) {
+        endFlight()
+        beginWalk()
+      }
       return true
+    }
+    if (walking) return walking.update(deltaSeconds)
+    const spun = spinning && homeStatus.kind === 'ready' && !isPinHeld()
+    if (spun) {
+      spinPose(camera, deltaSeconds)
+      camera.updateMatrixWorld()
     }
     const moved = keyboard.update(deltaSeconds)
     controls.update()
-    return moved
+    return spun || moved
   }
 
   // ── Debug ──────────────────────────────────────────────────────
@@ -470,13 +615,31 @@ export function createGlobeScene({ container, onStatus }: GlobeSceneOptions): Gl
     setPins,
     flyTo,
     flyHome,
-    resetView: () => jumpTo(viewPose()),
-    pause: core.stop,
+    resetView() {
+      stopSpinning()
+      jumpTo(viewPose())
+      beginWalk()
+    },
+    setWireframe(visible) {
+      if (view.kind === 'scan') view.walk?.setWireframe(visible)
+    },
+    setCursor(visible) {
+      if (view.kind === 'scan') view.walk?.setCursor(visible)
+    },
+    setTouchInput(input) {
+      walking?.setTouchInput(input)
+    },
+    pause() {
+      stopSpinning()
+      core.stop()
+    },
     resume: core.start,
     getDebugInfo,
     dispose() {
       navigation++
+      prefetch.clear()
       pinning.abort()
+      if (view.kind === 'scan') view.walk?.dispose()
       keyboard.dispose()
       controls.dispose()
       markers.dispose()

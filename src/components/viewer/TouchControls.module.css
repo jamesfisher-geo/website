@@ -1,0 +1,41 @@
+/* Above the viewer's own controls in the corners, within reach of both thumbs. */
+.stick,
+.jump {
+  position: absolute;
+  bottom: calc(var(--viewer-controls-bottom) + var(--tap-target) + var(--space-2));
+  background: var(--overlay);
+  border: var(--border);
+  border-radius: 50%;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.stick {
+  left: var(--space-4);
+  display: grid;
+  place-items: center;
+  width: var(--stick-size);
+  height: var(--stick-size);
+}
+
+.knob {
+  width: var(--tap-target);
+  height: var(--tap-target);
+  background: var(--text-muted);
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.jump {
+  right: var(--space-4);
+  width: var(--jump-size);
+  height: var(--jump-size);
+  color: var(--text);
+  font-size: var(--text-sm);
+}
+
+.jump:active {
+  background: var(--surface-hover);
+}

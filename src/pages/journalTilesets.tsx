@@ -4,6 +4,7 @@ import { SplatTileset } from '@/components/viewer/SplatTileset'
 export const JOURNAL_TILESETS: readonly [SplatTileset, ...SplatTileset[]] = [
   new SplatTileset({
     url: 'https://dn4bi7ykas5d2.cloudfront.net/models/carmo_convent_tomb/tiles/tileset.json',
+    mesh: '/voxels/carmo_convent_tomb.voxels',
     title: 'King Ferdinand The First',
     description: (
       <>
@@ -54,13 +55,14 @@ export const JOURNAL_TILESETS: readonly [SplatTileset, ...SplatTileset[]] = [
     latitude: 38.712194,
     longitude: -9.140072,
     camera: {
-      position: [1.83, -0.03, 0.55],
-      lookAt: [0.52, -0.17, 0.04]
+      position: [6.47, -0.6, 0.41],
+      lookAt: [-3.4, 0.15, -1]
     },
     globe: false
   }),
   new SplatTileset({
     url: 'https://dn4bi7ykas5d2.cloudfront.net/models/agios_pavlos/tiles/tileset.json',
+    mesh: 'https://dn4bi7ykas5d2.cloudfront.net/models/agios_pavlos/model.voxels',
     title: 'Agios Pavlos',
     description: 'The Folds At Agios Pavlos',
     date: 'August, 2026',

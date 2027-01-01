@@ -37,26 +37,36 @@ src/
   main.tsx              App bootstrap: styles + BrowserRouter
   App.tsx               Route table
   styles/               tokens.css (design tokens) and base.css (global styles)
-  pages/                Route-level pages: Home, Journal, Resume, Contact, NotFound
+  pages/                Route-level pages: Home (the globe), Resume, Contact, NotFound
   components/
     layout/             SiteLayout (nav + main)
     ui/                 Button, NavBar, ...
-    sketch/             Hand-drawn SVG marks (Circle, ...)
+    viewer/             3-D globe and scan viewer
   test/                 Vitest setup and helpers (renderWithRouter)
 ```
 
 ## Routes
 
-| Path       | Page                                |
-| ---------- | ----------------------------------- |
-| `/`        | Landing page                        |
-| `/journal` | 3-D Journal (Gaussian splat scenes) |
-| `/resume`  | Resume                              |
-| `/contact` | Contact                             |
+| Path       | Page                                               |
+| ---------- | -------------------------------------------------- |
+| `/`        | 3-D Journal: a globe with a pin per scan (landing) |
+| `/journal` | Redirects to `/`                                   |
+| `/resume`  | Resume                                             |
+| `/contact` | Contact                                            |
+
+## Walking in a scan
+
+Visitors explore a scan on foot if its entry in `src/pages/journalTilesets.tsx` has a `mesh`: the address of a small voxel grid file. To make one from a voxel mesh (a GLB of equal, axis-aligned cubes, Y up, in the scan's local frame):
+
+```sh
+node scripts/build-voxel-grid.mjs model_voxels.glb public/voxels/my_scan.voxels
+```
+
+Then set `mesh: '/voxels/my_scan.voxels'`. Export the mesh from the same version of the scan as its tiles: if the splats are scaled, turned or moved afterwards, make the grid again and update the entry's `camera`.
 
 ## Design
 
-All UI follows [DESIGN.md](./DESIGN.md), the "Field Notebook" design system. It covers tokens, typography, components, hand-drawn marks and motion rules. Components only use the CSS variables from `src/styles/tokens.css`. Styles are CSS Modules, kept next to each component.
+All UI follows [DESIGN.md](./DESIGN.md). It covers tokens, typography, layout, the 3-D viewer and motion rules. Components only use the CSS variables from `src/styles/tokens.css`. Styles are CSS Modules, kept next to each component.
 
 ## Deployment
 

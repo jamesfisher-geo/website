@@ -1,48 +1,27 @@
 import { Link, NavLink } from 'react-router-dom'
-import { Circle } from '@/components/sketch/Circle'
 import styles from './NavBar.module.css'
 
-interface NavItem {
-  to: string
-  label: string
+export interface NavBarProps {
+  /** Floats over the globe on the landing page, letting drags through between its links. */
+  overlay?: boolean
 }
 
-const NAV_ITEMS: readonly NavItem[] = [
-  { to: '/', label: 'Home' },
-  { to: '/journal', label: '3-D Journal' },
-  // { to: '/resume', label: 'Resume' },
-  { to: '/contact', label: 'Contact Me' }
-]
-
-export function NavBar() {
+export function NavBar({ overlay = false }: NavBarProps) {
   return (
-    <header className={styles.bar}>
-      <div className={styles.inner}>
-        <Link to="/" className={styles.wordmark}>
-          James A. Fisher
-        </Link>
-        <nav aria-label="Primary">
-          <ul className={styles.links}>
-            {NAV_ITEMS.map(({ to, label }, index) => (
-              <li key={to}>
-                <NavLink
-                  to={to}
-                  className={({ isActive }) =>
-                    [styles.link, isActive ? styles.active : ''].filter(Boolean).join(' ')
-                  }
-                >
-                  {({ isActive }) => (
-                    <>
-                      {label}
-                      {isActive && <Circle variant={index} className={styles.circle} />}
-                    </>
-                  )}
-                </NavLink>
-              </li>
-            ))}
-          </ul>
-        </nav>
-      </div>
+    <header className={overlay ? `${styles.bar} ${styles.overlay}` : styles.bar}>
+      <Link to="/" className={styles.wordmark}>
+        James A. Fisher
+      </Link>
+      <nav aria-label="Primary" className={styles.links}>
+        {!overlay && (
+          <NavLink to="/" className={styles.link}>
+            3-D Journal
+          </NavLink>
+        )}
+        <NavLink to="/contact" className={styles.link}>
+          Contact
+        </NavLink>
+      </nav>
     </header>
   )
 }
